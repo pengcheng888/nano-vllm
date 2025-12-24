@@ -11,7 +11,13 @@ class Scheduler:
         self.max_num_seqs = config.max_num_seqs
         self.max_num_batched_tokens = config.max_num_batched_tokens
         self.eos = config.eos
+        # ------------------------------------------------ #
+        #             创建block_manager
+        # ------------------------------------------------ #
         self.block_manager = BlockManager(config.num_kvcache_blocks, config.kvcache_block_size)
+        # ------------------------------------------------ #
+        #             创建waiting和running队列
+        # ------------------------------------------------ #
         self.waiting: deque[Sequence] = deque()
         self.running: deque[Sequence] = deque()
 
@@ -22,14 +28,23 @@ class Scheduler:
         self.waiting.append(seq)
 
     def schedule(self) -> tuple[list[Sequence], bool]:
-        # prefill
+        # ------------------------------------------------ #
+        #             优先处理 prefill的sequence
+        # ------------------------------------------------ #
         scheduled_seqs = []
         num_seqs = 0
         num_batched_tokens = 0
         while self.waiting and num_seqs < self.max_num_seqs:
+            # ------------------------------------------------ #
+            #             从waiting队列中取出第一个 sequence
+            # ------------------------------------------------ #
             seq = self.waiting[0]
             if num_batched_tokens + len(seq) > self.max_num_batched_tokens or not self.block_manager.can_allocate(seq):
                 break
+
+            # ------------------------------------------------ #
+            #             分配block
+            # ------------------------------------------------ #
             num_seqs += 1
             self.block_manager.allocate(seq)
             num_batched_tokens += len(seq) - seq.num_cached_tokens
@@ -37,10 +52,13 @@ class Scheduler:
             self.waiting.popleft()
             self.running.append(seq)
             scheduled_seqs.append(seq)
+        
         if scheduled_seqs:
             return scheduled_seqs, True
 
-        # decode
+        # ------------------------------------------------ #
+        #             其次处理 decode的sequence
+        # ------------------------------------------------ #
         while self.running and num_seqs < self.max_num_seqs:
             seq = self.running.popleft()
             while not self.block_manager.can_append(seq):
@@ -55,6 +73,7 @@ class Scheduler:
                 scheduled_seqs.append(seq)
         assert scheduled_seqs
         self.running.extendleft(reversed(scheduled_seqs))
+
         return scheduled_seqs, False
 
     def preempt(self, seq: Sequence):
@@ -63,6 +82,10 @@ class Scheduler:
         self.waiting.appendleft(seq)
 
     def postprocess(self, seqs: list[Sequence], token_ids: list[int]) -> list[bool]:
+        '''
+        更新sequence的中的变量；
+        判断是否结束；
+        '''
         for seq, token_id in zip(seqs, token_ids):
             seq.append_token(token_id)
             if (not seq.ignore_eos and token_id == self.eos) or seq.num_completion_tokens == seq.max_tokens:

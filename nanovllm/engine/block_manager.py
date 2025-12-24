@@ -8,10 +8,10 @@ from nanovllm.engine.sequence import Sequence
 class Block:
 
     def __init__(self, block_id):
-        self.block_id = block_id
-        self.ref_count = 0
-        self.hash = -1
-        self.token_ids = []
+        self.block_id = block_id #
+        self.ref_count = 0 # 引用计数，比例两个prompt前面的token是一样的，就复用同一个block
+        self.hash = -1 # 哈希值，用于判断两个block是否相同
+        self.token_ids = [] # 该block对应的token IDs
 
     def update(self, hash: int, token_ids: list[int]):
         self.hash = hash
@@ -28,12 +28,15 @@ class BlockManager:
     def __init__(self, num_blocks: int, block_size: int):
         self.block_size = block_size
         self.blocks: list[Block] = [Block(i) for i in range(num_blocks)]
-        self.hash_to_block_id: dict[int, int] = dict()
-        self.free_block_ids: deque[int] = deque(range(num_blocks))
-        self.used_block_ids: set[int] = set()
+        self.hash_to_block_id: dict[int, int] = dict() # 哈希值到block ID的映射
+        self.free_block_ids: deque[int] = deque(range(num_blocks)) # 双向队列，用于存储空闲的block ID
+        self.used_block_ids: set[int] = set() # 集合，用于存储已经使用的block ID。
 
     @classmethod
     def compute_hash(cls, token_ids: list[int], prefix: int = -1):
+        # 当block满时，才计算hash值
+        # 当前block的哈希值，跟前一个block的哈希值有关，
+        # 如果前一个block的哈希值为-1，则当前block的哈希值为当前block的哈希值
         h = xxhash.xxh64()
         if prefix != -1:
             h.update(prefix.to_bytes(8, "little"))
@@ -41,35 +44,50 @@ class BlockManager:
         return h.intdigest()
 
     def _allocate_block(self, block_id: int) -> Block:
+        '''
+        根据block ID，获取对应的block对象，并重置block对象。
+        将block ID从free_block_ids中移除，并添加到used_block_ids中。
+        返回对应的block对象。
+        '''
         block = self.blocks[block_id]
         assert block.ref_count == 0
         block.reset()
-        self.free_block_ids.remove(block_id)
+        self.free_block_ids.remove(block_id) # 从队列中移除一个block ID
         self.used_block_ids.add(block_id)
         return self.blocks[block_id]
 
     def _deallocate_block(self, block_id: int) -> Block:
-        assert self.blocks[block_id].ref_count == 0
-        self.used_block_ids.remove(block_id)
-        self.free_block_ids.append(block_id)
+        '''
+        根据block ID，释放对应的block对象。
+        将block ID从used_block_ids中移除，并添加到free_block_ids中。
+        '''
+        assert self.blocks[block_id].ref_count  == 0
+        self.used_block_ids.remove(block_id)# set的remove方法，效率很高
+        self.free_block_ids.append(block_id) # 添加到双向队列的末尾
 
     def can_allocate(self, seq: Sequence) -> bool:
         return len(self.free_block_ids) >= seq.num_blocks
 
     def allocate(self, seq: Sequence):
-        assert not seq.block_table
+        assert not seq.block_table # 第一次分配时，block_table一定是空的
         h = -1
         cache_miss = False
         for i in range(seq.num_blocks):
             token_ids = seq.block(i)
+            # 如果block满，则计算hash值，否则hash值为-1
             h = self.compute_hash(token_ids, h) if len(token_ids) == self.block_size else -1
+            
+            # 根据hash值，获取对应的block ID，如果hash值不存在，则返回-1
             block_id = self.hash_to_block_id.get(h, -1)
+            
+            # 如果block ID不存在，或者block的token IDs不相同，则需要分配新的block
             if block_id == -1 or self.blocks[block_id].token_ids != token_ids:
                 cache_miss = True
-            if cache_miss:
+
+            if cache_miss: # 如果cache miss，则需要分配新的block
                 block_id = self.free_block_ids[0]
                 block = self._allocate_block(block_id)
-            else:
+            else: # 如果cache hit，则需要复用已有的block
                 seq.num_cached_tokens += self.block_size
                 if block_id in self.used_block_ids:
                     block = self.blocks[block_id]
@@ -91,6 +109,7 @@ class BlockManager:
         seq.block_table.clear()
 
     def can_append(self, seq: Sequence) -> bool:
+        # 是否给配下一个block
         return len(self.free_block_ids) >= (len(seq) % self.block_size == 1)
 
     def may_append(self, seq: Sequence):

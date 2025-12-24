@@ -1,7 +1,8 @@
 from dataclasses import dataclass
 import torch
 
-
+# Context中定义了一些全局变量，用于存储模型运行时的上下文信息
+# 避免一些不必要的参数传递，提高代码的性能
 @dataclass
 class Context:
     is_prefill: bool = False

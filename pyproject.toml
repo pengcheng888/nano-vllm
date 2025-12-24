@@ -25,3 +25,10 @@ Homepage="https://github.com/GeeeekExplorer/nano-vllm"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["nanovllm*"]
+
+[tool.pyright]
+include = ["nanovllm", "*.py"]
+exclude = ["**/__pycache__", "**/node_modules"]
+typeCheckingMode = "basic"
+pythonVersion = "3.10"
+pythonPlatform = "Linux"
