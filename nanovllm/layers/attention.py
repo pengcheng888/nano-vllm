@@ -20,12 +20,29 @@ def store_kvcache_kernel(
 ):
     idx = tl.program_id(0)
     slot = tl.load(slot_mapping_ptr + idx)
-    if slot == -1: return
+    if slot == -1: 
+        return
+    
+    # ------------------------------------------------ #
+    #             计算key和value的偏移量
+    # ------------------------------------------------ #
     key_offsets = idx * key_stride + tl.arange(0, D)
     value_offsets = idx * value_stride + tl.arange(0, D)
+    
+    # ------------------------------------------------ #
+    #             获得这个线程的 key和value
+    # ------------------------------------------------ #
     key = tl.load(key_ptr + key_offsets)
     value = tl.load(value_ptr + value_offsets)
+    
+    # ------------------------------------------------ #
+    #             获得cache_offsets
+    # ------------------------------------------------ #
     cache_offsets = slot * D + tl.arange(0, D)
+
+    # ------------------------------------------------ #
+    #             存储key和value
+    # ------------------------------------------------ #
     tl.store(k_cache_ptr + cache_offsets, key)
     tl.store(v_cache_ptr + cache_offsets, value)
 
@@ -43,6 +60,23 @@ def store_kvcache(key: torch.Tensor, value: torch.Tensor, k_cache: torch.Tensor,
     # ------------------------------------------------ #
     store_kvcache_kernel[(N,)](key, key.stride(0), value, value.stride(0), k_cache, v_cache, slot_mapping, D)
 
+def store_kvcache_simple(key: torch.Tensor, value: torch.Tensor, k_cache: torch.Tensor, v_cache: torch.Tensor, slot_mapping: torch.Tensor):
+    '''
+    参数：
+    key: (N,num_heads,head_dim)
+    value: (N,num_heads,head_dim)
+    k_cache: (max_blocks, num_heads,head_dim)
+    v_cache: (max_blocks, num_heads,head_dim)
+    slot_mapping: 指示每一个token应该存储在缓存中的哪个位置, 形状为[N]
+    '''
+    N, num_heads, head_dim = key.shape
+   
+
+    # 根据 slot_mapping 索引，将 key 和 value 存储到 k_cache 和 v_cache 中
+    for i in range(N):
+        slot = slot_mapping[i].item()
+        k_cache[slot//256, slot%256] = key[i]
+        v_cache[slot//256, slot%256] = value[i]
 
 class Attention(nn.Module):
 
@@ -68,7 +102,8 @@ class Attention(nn.Module):
         #             在预热阶段，k_cache 和 v_cache都是空
         # ------------------------------------------------ #
         if k_cache.numel() and v_cache.numel(): 
-            store_kvcache(k, v, k_cache, v_cache,  context.slot_mapping)
+            #store_kvcache(k, v, k_cache, v_cache,  context.slot_mapping)
+            store_kvcache_simple(k, v, k_cache, v_cache,  context.slot_mapping)
 
         if context.is_prefill:
             if context.block_tables is not None:    # prefix cache
