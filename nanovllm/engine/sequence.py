@@ -15,7 +15,7 @@ class SequenceStatus(Enum):
 class Sequence:
     # block_size 和 counter 是类变量，不是实例变量，类似 c++ 中的static变量
 
-    block_size = 256  # Block的大小， 表示256个token会存储到同一个Block中
+    block_size = 256  # Block的大小， 表示x个token会存储到同一个Block中
     counter = count()  # counter是序列ID的计数器
 
     def __init__(
@@ -84,6 +84,9 @@ class Sequence:
 
     @property
     def num_blocks(self):
+        """
+        这个序列已经占了多少个block
+        """
         return (self.num_tokens + self.block_size - 1) // self.block_size
 
     @property
@@ -91,6 +94,9 @@ class Sequence:
         return self.num_tokens - (self.num_blocks - 1) * self.block_size
 
     def block(self, i):
+        """
+        返回第i个block中的token IDs
+        """
         assert 0 <= i < self.num_blocks
         return self.token_ids[i * self.block_size : (i + 1) * self.block_size]
 

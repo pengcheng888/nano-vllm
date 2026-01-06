@@ -13,13 +13,14 @@ from nanovllm.engine.model_runner import ModelRunner
 
 
 class LLMEngine:
-    def __init__(self, model, **kwargs):
+    def __init__(self, model_path, **kwargs):
         # ------------------------------------------------ #
         #       修改Config类中的默认值
         # ------------------------------------------------ #
         config_fields = {field.name for field in fields(Config)}
         config_kwargs = {k: v for k, v in kwargs.items() if k in config_fields}
-        config = Config(model, **config_kwargs)
+
+        config = Config(model_path, **config_kwargs)
 
         # ------------------------------------------------ #
         #          分布式的子进程
@@ -62,13 +63,13 @@ class LLMEngine:
             prompt = self.tokenizer.encode(prompt)
 
         seq = Sequence(prompt, sampling_params)
-        '''
+        """
         print(f"add_request: {seq.seq_id}, {seq.num_prompt_tokens}, {seq.num_tokens}")
         print(seq)
 
         add_request: 4, 11, 11
         <nanovllm.engine.sequence.Sequence object at 0x14d19808d9d0>
-        '''
+        """
 
         # ------------------------------------------------ #
         #             添加到waiting队列中
@@ -81,7 +82,7 @@ class LLMEngine:
         # ------------------------------------------------ #
         # is_prefill表示是 prefill阶段还是decode阶段
         seqs, is_prefill = self.scheduler.schedule()
-        
+
         # print(f"step: {seqs[0].seq_id}, {seqs[0].num_prompt_tokens}, {seqs[0].num_tokens}")
         # print(seqs[0])
         # print(is_prefill)
